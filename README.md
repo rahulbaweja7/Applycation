@@ -87,7 +87,7 @@ Scans run as background jobs on a BullMQ queue when Redis is configured, so a la
 ## Project structure
 
 ```
-Internly/
+Applycation/
 ├── frontend/          React app (dashboard, analytics, Gmail import, settings)
 │   └── src/
 │       ├── components/    Pages and UI (Dashboard, Analytics, ImportGmail, SankeyChart, …)
