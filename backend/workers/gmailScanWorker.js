@@ -37,17 +37,6 @@ function startGmailScanWorker() {
           ({ emails: rawEmails, historyId: newHistoryId } = await gmailService.fetchNewJobApplicationEmails(limit, tokenDoc.historyId || null));
         }
 
-        // Persist historyId cursor + stamp successful sync time
-        const tokenUpdate = { lastSyncAt: new Date() };
-        if (newHistoryId && newHistoryId !== tokenDoc.historyId) {
-          tokenUpdate.historyId = newHistoryId;
-        }
-        // Clear any previous auth error flag on success
-        if (tokenDoc.tokenInvalid) {
-          tokenUpdate.tokenInvalid = false;
-        }
-        await GmailToken.findOneAndUpdate({ userId }, tokenUpdate);
-
         // Dedupe by thread — keep the latest message per thread
         const byThread = new Map();
         for (const email of rawEmails) {
@@ -69,9 +58,16 @@ function startGmailScanWorker() {
           }
         }
 
-        // Store results in Redis with 5-min TTL for polling endpoint
-        // (parseJobApplicationFromEmail already applies noise + confidence filtering)
-        await connection.set(`gmail_scan_result:${job.id}`, JSON.stringify({ applications: parsed }), 'EX', 300);
+        const tokenUpdate = {
+          lastSyncAt: new Date(),
+          tokenInvalid: false,
+          lastScanResult: { scanId: String(job.id), applications: parsed },
+        };
+        if (newHistoryId && newHistoryId !== tokenDoc.historyId) {
+          tokenUpdate.historyId = newHistoryId;
+        }
+        const savedToken = await GmailToken.findOneAndUpdate({ userId }, tokenUpdate);
+        if (!savedToken) throw new Error('Gmail disconnected during scan');
 
         logger.info({ jobId: job.id, userId, count: parsed.length }, 'Gmail scan complete');
         return { count: parsed.length };

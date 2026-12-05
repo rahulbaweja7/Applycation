@@ -105,10 +105,12 @@ export default function ImportGmail() {
         const list = applications || [];
         setApps(list);
         saveCache(list);
+        try { localStorage.removeItem(storageKey('pending_scan_id')); } catch (_) {}
         trackEvent('gmail_scan_completed', { email_count: list.length });
         if (list.length === 0) toast.info('No new applications found');
         setLoading(false);
       } else if (state === 'failed') {
+        try { localStorage.removeItem(storageKey('pending_scan_id')); } catch (_) {}
         setLoading(false);
         if (requiresReconnect) {
           await refreshStatus(); // triggers reconnect UI
@@ -118,7 +120,10 @@ export default function ImportGmail() {
       } else {
         pollTimerRef.current = setTimeout(() => pollScan(scanId), POLL_INTERVAL_MS);
       }
-    } catch {
+    } catch (error) {
+      if ([404, 410].includes(error.response?.status)) {
+        try { localStorage.removeItem(storageKey('pending_scan_id')); } catch (_) {}
+      }
       setLoading(false);
       toast.error('Scan failed — please try again');
     }
@@ -134,12 +139,14 @@ export default function ImportGmail() {
       const res = await axios.post(`${config.API_BASE_URL}/api/gmail/scan`, body);
 
       const { scanId, state, applications } = res.data;
+      try { localStorage.setItem(storageKey('pending_scan_id'), scanId); } catch (_) {}
 
       // No Redis (dev) — synchronous response
       if (state === 'completed') {
         const list = applications || [];
         setApps(list);
         saveCache(list);
+        try { localStorage.removeItem(storageKey('pending_scan_id')); } catch (_) {}
         trackEvent('gmail_scan_completed', { email_count: list.length });
         if (list.length === 0) toast.info('No new applications found');
         setLoading(false);
@@ -259,6 +266,14 @@ export default function ImportGmail() {
     refreshStatus();
     fetchJobs();
     loadCache();
+    try {
+      const scanId = localStorage.getItem(storageKey('pending_scan_id'));
+      if (scanId) {
+        setLoading(true);
+        pollStartRef.current = Date.now();
+        pollTimerRef.current = setTimeout(() => pollScan(scanId), POLL_INTERVAL_MS);
+      }
+    } catch (_) {}
     return () => clearTimeout(pollTimerRef.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
