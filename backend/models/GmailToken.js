@@ -10,6 +10,13 @@ const gmailTokenSchema = new mongoose.Schema({
   // Gmail history cursor — enables incremental sync (only new messages since last fetch)
   historyId: { type: String },
   lastSyncAt: { type: Date },
+  lastScanResult: {
+    type: new mongoose.Schema({
+      scanId: { type: String, required: true },
+      applications: { type: [mongoose.Schema.Types.Mixed], default: [] },
+    }, { _id: false }),
+    default: undefined,
+  },
   // Set true when a scan fails with an auth error (expired/revoked token).
   // Cleared to false when fresh tokens are stored via OAuth reconnect.
   tokenInvalid: { type: Boolean, default: false },
@@ -26,5 +33,4 @@ gmailTokenSchema.pre('save', function (next) {
 gmailTokenSchema.index({ userId: 1, tokenInvalid: 1 });
 
 module.exports = mongoose.model('GmailToken', gmailTokenSchema);
-
 

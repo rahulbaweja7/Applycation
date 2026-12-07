@@ -1,6 +1,7 @@
 const express = require('express');
 const logger = require('../utils/logger').child({ module: 'gmail-routes' });
 const jwt = require('jsonwebtoken');
+const { randomUUID } = require('crypto');
 const { isAuthenticated } = require('../middleware/auth');
 const { generateAuthUrl, getTokensFromCode, createGmailService, parseJobApplicationFromEmail } = require('../gmailAuth');
 const GmailToken = require('../models/GmailToken');
@@ -125,14 +126,6 @@ router.get('/fetch-emails', isAuthenticated, async (req, res) => {
       ({ emails: rawEmails, historyId: newHistoryId } = await gmailService.fetchNewJobApplicationEmails(limit, tokenDoc.historyId || null));
     }
 
-    // Persist updated historyId cursor for next incremental sync
-    if (newHistoryId && newHistoryId !== tokenDoc.historyId) {
-      await GmailToken.findOneAndUpdate(
-        { userId },
-        { historyId: newHistoryId, lastSyncAt: new Date() }
-      );
-    }
-
     // Dedupe by thread — keep the latest message per thread
     const byThread = new Map();
     for (const email of rawEmails) {
@@ -154,7 +147,14 @@ router.get('/fetch-emails', isAuthenticated, async (req, res) => {
       }
     }
 
-    res.json({ success: true, count: parsed.length, applications: parsed });
+    const scanId = randomUUID();
+    const tokenUpdate = {
+      lastSyncAt: new Date(),
+      lastScanResult: { scanId, applications: parsed },
+      ...(newHistoryId && { historyId: newHistoryId }),
+    };
+    await GmailToken.findOneAndUpdate({ userId }, tokenUpdate);
+    res.json({ success: true, scanId, count: parsed.length, applications: parsed });
   } catch (error) {
     const gStatus = error?.response?.status || error?.code;
     const gBody = error?.response?.data;
@@ -272,9 +272,6 @@ router.post('/scan', isAuthenticated, async (req, res) => {
       } else {
         ({ emails: rawEmails, historyId: newHistoryId } = await gmailService.fetchNewJobApplicationEmails(limit, tokenDoc.historyId || null));
       }
-      if (newHistoryId && newHistoryId !== tokenDoc.historyId) {
-        await GmailToken.findOneAndUpdate({ userId }, { historyId: newHistoryId, lastSyncAt: new Date() });
-      }
       const byThread = new Map();
       for (const email of rawEmails) {
         const ts = Number(email.internalDate || 0);
@@ -286,10 +283,16 @@ router.post('/scan', isAuthenticated, async (req, res) => {
         .sort((a, b) => b.ts - a.ts)
         .map(({ email }) => parseJobApplicationFromEmail(email))
         .filter(Boolean);
-      return res.json({ scanId: null, state: 'completed', applications: parsed, count: parsed.length });
+      const scanId = randomUUID();
+      await GmailToken.findOneAndUpdate({ userId }, {
+        lastSyncAt: new Date(),
+        lastScanResult: { scanId, applications: parsed },
+        ...(newHistoryId && { historyId: newHistoryId }),
+      });
+      return res.json({ scanId, state: 'completed', applications: parsed, count: parsed.length });
     }
 
-    const job = await scanQueue.add('scan', { userId, showAll, limit, startDate: startDate || null, endDate: endDate || null });
+    const job = await scanQueue.add('scan', { userId, showAll, limit, startDate: startDate || null, endDate: endDate || null }, { jobId: randomUUID() });
     logger.info({ jobId: job.id, userId, startDate, endDate }, 'Gmail scan enqueued');
     res.json({ scanId: job.id });
   } catch (error) {
@@ -302,6 +305,14 @@ router.post('/scan', isAuthenticated, async (req, res) => {
 router.get('/scan/:scanId', isAuthenticated, async (req, res) => {
   try {
     const { scanId } = req.params;
+    const tokenDoc = await GmailToken.findOne({
+      userId: String(req.user._id),
+      'lastScanResult.scanId': scanId,
+    });
+    if (tokenDoc) {
+      const applications = tokenDoc.lastScanResult.applications;
+      return res.json({ scanId, state: 'completed', applications, count: applications.length });
+    }
     const scanQueue = getScanQueue();
     const redis = getRedis();
 
@@ -332,6 +343,7 @@ router.get('/scan/:scanId', isAuthenticated, async (req, res) => {
 
     if (state === 'completed') {
       const raw = await redis.get(`gmail_scan_result:${scanId}`);
+      if (!raw) return res.status(410).json({ error: 'Scan results expired. Please run a full scan.' });
       const meta = raw ? JSON.parse(raw) : {};
       const applications = meta.applications || [];
       return res.json({ scanId, state: 'completed', applications, count: applications.length });
