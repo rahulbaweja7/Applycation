@@ -7,6 +7,18 @@ import { identifyUser, resetUser } from '../utils/analytics';
 // every AuthProvider render.
 axios.defaults.withCredentials = true;
 
+// Mirror the CSRF cookie into a header on state-changing requests. Registered at
+// module load: a child's mount effect runs before AuthProvider's, so registering
+// in an effect would let early writes go out without the header.
+axios.interceptors.request.use((cfg) => {
+  const method = (cfg.method || 'get').toLowerCase();
+  if (['post', 'put', 'patch', 'delete'].includes(method)) {
+    const match = document.cookie.match(/(?:^|; )csrf=([^;]+)/);
+    if (match) cfg.headers['X-CSRF-Token'] = decodeURIComponent(match[1]);
+  }
+  return cfg;
+});
+
 const AuthContext = createContext();
 
 export const useAuth = () => {
@@ -20,24 +32,6 @@ export const useAuth = () => {
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
-
-  // Add CSRF header from cookie for state-changing requests. Registered once
-  // on mount (and ejected on unmount) — registering in the render body stacked
-  // a fresh interceptor on the shared axios instance on every re-render.
-  useEffect(() => {
-    const interceptorId = axios.interceptors.request.use((cfg) => {
-      const method = (cfg.method || 'get').toLowerCase();
-      if (['post', 'put', 'patch', 'delete'].includes(method)) {
-        const match = document.cookie.match(/(?:^|; )csrf=([^;]+)/);
-        const token = match ? decodeURIComponent(match[1]) : '';
-        if (token) {
-          cfg.headers['X-CSRF-Token'] = token;
-        }
-      }
-      return cfg;
-    });
-    return () => axios.interceptors.request.eject(interceptorId);
-  }, []);
 
   const checkAuth = async () => {
     try {
