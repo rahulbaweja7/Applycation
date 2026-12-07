@@ -15,6 +15,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Mail } from 'lucide-react';
 import { trackEvent } from '../utils/analytics';
 import { JOB_STATUSES } from '../constants/jobStatuses';
+import { gmailImportKey } from '../lib/gmailImportCache';
 
 const POLL_INTERVAL_MS = 2000;
 const POLL_TIMEOUT_MS = 120_000;
@@ -42,7 +43,7 @@ export default function ImportGmail() {
 
   const storageKey = (suffix) => {
     const uid = (user?.id || user?._id || 'default').toString();
-    return `gmail_import_${uid}_${suffix}`;
+    return gmailImportKey(uid, suffix);
   };
 
   const saveCache = (list) => {

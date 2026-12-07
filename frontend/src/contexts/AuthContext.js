@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect } from 'react';
 import axios from 'axios';
 import config from '../config/config';
 import { identifyUser, resetUser } from '../utils/analytics';
+import { clearSavedScanResults } from '../lib/gmailImportCache';
 
 // Send cookies with every request. Set once at module load rather than on
 // every AuthProvider render.
@@ -65,6 +66,7 @@ export const AuthProvider = ({ children }) => {
       console.error('Logout error:', error);
     } finally {
       ['user', 'streakDays', 'streakDaysTime', 'recentSearches'].forEach(k => localStorage.removeItem(k));
+      clearSavedScanResults();
       setUser(null);
     }
   };
