@@ -74,7 +74,8 @@ const userSchema = new mongoose.Schema({
 
 // Hash password before saving
 userSchema.pre('save', async function(next) {
-  if (!this.isModified('password')) return next();
+  // Nothing to hash when unchanged or removed (Google-linked account with no password)
+  if (!this.isModified('password') || !this.password) return next();
   
   try {
     const salt = await bcrypt.genSalt(10);
@@ -93,6 +94,8 @@ userSchema.pre('save', function(next) {
 
 // Method to compare password
 userSchema.methods.comparePassword = async function(candidatePassword) {
+  // Google-only accounts have no password; bcrypt would throw on a missing hash
+  if (!this.password) return false;
   return bcrypt.compare(candidatePassword, this.password);
 };
 

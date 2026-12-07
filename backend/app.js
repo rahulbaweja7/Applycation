@@ -56,6 +56,7 @@ app.use(passport.session());
 // Models
 const Job = require('./models/Job');
 const User = require('./models/User');
+const { isGoogleEmailVerified, linkGoogleToExistingUser } = require('./services/googleAccountService');
 
 // Passport configuration (Google OAuth)
 passport.use(new (require('passport-google-oauth20').Strategy)({
@@ -70,30 +71,21 @@ passport.use(new (require('passport-google-oauth20').Strategy)({
     let user = await User.findOne({ googleId: profile.id });
     if (user) return done(null, user);
 
-    // 2) Link to existing account with same email (user registered with email/password earlier)
+    // 2) Link to existing account with same email (user registered with email/password earlier).
+    //    Only a Google-verified email may claim an existing account.
     if (email) {
       const existingByEmail = await User.findOne({ email });
       if (existingByEmail) {
-        existingByEmail.googleId = profile.id;
-        if (!existingByEmail.picture && profile.photos && profile.photos[0] && profile.photos[0].value) {
-          existingByEmail.picture = profile.photos[0].value;
-        }
-        if (!existingByEmail.name && profile.displayName) {
-          existingByEmail.name = profile.displayName;
-        }
-        // Consider email verified when coming from Google
-        existingByEmail.isEmailVerified = true;
-        await existingByEmail.save();
-        return done(null, existingByEmail);
+        if (!isGoogleEmailVerified(profile)) return done(null, false);
+        return done(null, await linkGoogleToExistingUser(existingByEmail, profile));
       }
     }
 
-    // 3) Single atomic upsert by either googleId or email
+    // 3) Create the Google user. Matches on googleId only: an email collision
+    //    (account registered concurrently) falls through to the linking rules below.
     const upsertEmail = email || `user-${profile.id}@google.local`;
     const pictureUrl = (profile.photos && profile.photos[0] && profile.photos[0].value) || undefined;
-    const filter = email
-      ? { $or: [{ googleId: profile.id }, { email: upsertEmail }] }
-      : { googleId: profile.id };
+    const filter = { googleId: profile.id };
     try {
       const doc = await User.findOneAndUpdate(
         filter,
@@ -117,18 +109,11 @@ passport.use(new (require('passport-google-oauth20').Strategy)({
       // If duplicate by email raced, link explicitly by email
       const isDup = e && (e.code === 11000 || /E11000/.test(String(e && e.message)));
       if (isDup && email) {
-        const doc = await User.findOneAndUpdate(
-          { email: upsertEmail },
-          {
-            $set: {
-              googleId: profile.id,
-              isEmailVerified: true,
-              ...(pictureUrl ? { picture: pictureUrl } : {}),
-            },
-          },
-          { new: true }
-        );
-        if (doc) return done(null, doc);
+        const existing = await User.findOne({ email: upsertEmail });
+        if (existing) {
+          if (!isGoogleEmailVerified(profile)) return done(null, false);
+          return done(null, await linkGoogleToExistingUser(existing, profile));
+        }
       }
       return done(e, null);
     }
