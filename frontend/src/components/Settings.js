@@ -4,13 +4,14 @@ import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { useData } from '../contexts/DataContext';
 import config from '../config/config';
+import axios from 'axios';
 import { User, Shield, Plug, Database, FileDown, Trash2, Palette, Mail, CheckCircle2, XCircle, AlertCircle, Sun, Moon, Check } from 'lucide-react';
 import { useTheme } from '../contexts/ThemeContext';
 import { toast } from 'sonner';
 
 export default function Settings() {
   const { user, updateUser, logout } = useAuth();
-  const { gmailConnected, gmailNeedsReconnect, gmailEmail, gmailLastSyncAt, refreshGmailStatus } = useData();
+  const { gmailConnected, gmailNeedsReconnect, gmailEmail, gmailLastSyncAt, refreshGmailStatus, refresh } = useData();
   const { mode, setMode, accentId, setAccent, ACCENT_COLORS } = useTheme();
   const [params, setParams] = useSearchParams();
   const active = params.get('tab') || 'profile';
@@ -49,13 +50,7 @@ export default function Settings() {
     if (trimmed === user?.name) return;
     setIsSavingName(true);
     try {
-      const res = await fetch(`${config.API_BASE_URL}/api/auth/me`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ name: trimmed }),
-      });
-      if (!res.ok) throw new Error('Failed to save');
+      await axios.put(`${config.API_BASE_URL}/api/auth/me`, { name: trimmed });
       updateUser({ name: trimmed });
       toast.success('Name updated');
     } catch (_) {
@@ -75,14 +70,7 @@ export default function Settings() {
       setAvatarPreview('');
       
       // Also update on server
-      fetch(`${config.API_BASE_URL}/api/auth/me`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        credentials: 'include',
-        body: JSON.stringify({ picture: '' })
-      }).catch(() => {});
+      axios.put(`${config.API_BASE_URL}/api/auth/me`, { picture: '' }).catch(() => {});
     } else if (user?.picture && (
       user.picture.startsWith('data:image') || 
       user.picture.startsWith('https://')
@@ -197,14 +185,7 @@ export default function Settings() {
                           const small = await downscaleDataUrl(dataUrl, 160);
                           setAvatarPreview(small);
                           updateUser({ picture: small });
-                          await fetch(`${config.API_BASE_URL}/api/auth/me`, {
-                            method: 'PUT',
-                            headers: {
-                              'Content-Type': 'application/json',
-                            },
-                            credentials: 'include',
-                            body: JSON.stringify({ picture: small })
-                          }).catch(() => {});
+                          await axios.put(`${config.API_BASE_URL}/api/auth/me`, { picture: small }).catch(() => {});
                         } catch (_) { /* noop */ }
                       }}
                     />
@@ -254,8 +235,7 @@ export default function Settings() {
                     onClick={async () => {
                       if (!window.confirm('This will permanently delete your account and all data. Continue?')) return;
                       try {
-                        const res = await fetch(`${config.API_BASE_URL}/api/auth/delete`, { method: 'DELETE', credentials: 'include' });
-                        if (!res.ok) throw new Error('Delete failed');
+                        await axios.delete(`${config.API_BASE_URL}/api/auth/delete`);
                         localStorage.removeItem('user');
                         try { await logout(); } catch (_) {}
                         window.location.href = '/';
@@ -325,7 +305,7 @@ export default function Settings() {
                     onClick={async () => {
                       if (!window.confirm('Log out of all devices? You will need to sign in again.')) return;
                       try {
-                        await fetch(`${config.API_BASE_URL}/api/auth/logout-all`, { method: 'POST', credentials: 'include' });
+                        await axios.post(`${config.API_BASE_URL}/api/auth/logout-all`);
                         await logout();
                         window.location.href = '/login';
                       } catch (_) {
@@ -394,7 +374,7 @@ export default function Settings() {
                     <button
                       onClick={async () => {
                         try {
-                          await fetch(`${config.API_BASE_URL}/api/gmail/disconnect`, { method: 'DELETE', credentials: 'include' });
+                          await axios.delete(`${config.API_BASE_URL}/api/gmail/disconnect`);
                           refreshGmailStatus();
                           toast.success('Gmail disconnected');
                         } catch (_) {
@@ -473,13 +453,8 @@ export default function Settings() {
                     onClick={async () => {
                       if (!window.confirm('Delete all applications? This cannot be undone.')) return;
                       try {
-                        const res = await fetch(`${config.API_BASE_URL}/api/jobs/delete-all`, {
-                          method: 'DELETE',
-                          credentials: 'include',
-                          headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({ confirm: 'delete-all' }),
-                        });
-                        if (!res.ok) throw new Error('Failed');
+                        await axios.delete(`${config.API_BASE_URL}/api/jobs/delete-all`, { data: { confirm: 'delete-all' } });
+                        refresh();
                         toast.success('All applications deleted');
                       } catch (_) {
                         toast.error('Failed to delete — try again');
@@ -595,23 +570,13 @@ function PasswordSection() {
     }
     setIsSaving(true);
     try {
-      await fetch(`${config.API_BASE_URL}/api/auth/password`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        credentials: 'include',
-        body: JSON.stringify({ currentPassword, newPassword })
-      }).then(async (r) => {
-        const data = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error(data.error || 'Failed to update password');
-      });
+      await axios.put(`${config.API_BASE_URL}/api/auth/password`, { currentPassword, newPassword });
       setMessage('Password updated');
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
     } catch (e) {
-      setMessage(e.message || 'Failed to update password');
+      setMessage(e.response?.data?.error || 'Failed to update password');
     } finally {
       setIsSaving(false);
     }
