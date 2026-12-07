@@ -11,9 +11,11 @@ const alice = { _id: 'alice' };
 const bob = { _id: 'bob' };
 
 let auth;
+let data;
 function Screen() {
   auth = useAuth();
-  const { jobs, gmailEmail } = useData();
+  data = useData();
+  const { jobs, gmailEmail } = data;
   return (
     <>
       <ul>{jobs.map((j) => <li key={j._id}>{j.company}</li>)}</ul>
@@ -74,6 +76,15 @@ test('the next account gets its own data', async () => {
 
   expect(await screen.findByText('Bob Inc')).toBeTruthy();
   expect(screen.queryByText('Alice Corp')).toBeNull();
+});
+
+test('an added job appears in the signed-in account list', async () => {
+  renderApp();
+  await screen.findByText('Alice Corp');
+
+  act(() => data.addJob({ _id: '3', company: 'New Co' }));
+
+  expect(await screen.findByText('New Co')).toBeTruthy();
 });
 
 test('logging out removes saved scan results but keeps a scan still in progress', async () => {

@@ -33,10 +33,10 @@ export function DataProvider({ children }) {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const userId = user?._id ?? null;
-  const JOBS_KEY = useMemo(() => jobsKey(userId), [userId]);
+  const userJobsKey = useMemo(() => jobsKey(userId), [userId]);
 
   const { data, isLoading: loading, error, refetch } = useQuery({
-    queryKey: JOBS_KEY,
+    queryKey: userJobsKey,
     queryFn: fetchJobsFromApi,
     enabled: !!user,
   });
@@ -55,35 +55,35 @@ export function DataProvider({ children }) {
   const gmailLastSyncAt = gmailStatusData?.lastSyncAt ?? null;
 
   const addJob = useCallback((newJob) => {
-    queryClient.setQueryData(JOBS_KEY, (prev = []) => [newJob, ...prev]);
-  }, [queryClient, JOBS_KEY]);
+    queryClient.setQueryData(userJobsKey, (prev = []) => [newJob, ...prev]);
+  }, [queryClient, userJobsKey]);
 
   const updateJob = useCallback((jobId, updates) => {
-    queryClient.setQueryData(JOBS_KEY, (prev = []) =>
+    queryClient.setQueryData(userJobsKey, (prev = []) =>
       prev.map(job => job._id === jobId ? { ...job, ...updates } : job)
     );
-  }, [queryClient, JOBS_KEY]);
+  }, [queryClient, userJobsKey]);
 
   const deleteJob = useCallback((jobId) => {
-    queryClient.setQueryData(JOBS_KEY, (prev = []) =>
+    queryClient.setQueryData(userJobsKey, (prev = []) =>
       prev.filter(job => job._id !== jobId)
     );
-  }, [queryClient, JOBS_KEY]);
+  }, [queryClient, userJobsKey]);
 
   const deleteJobs = useCallback((jobIds) => {
-    queryClient.setQueryData(JOBS_KEY, (prev = []) =>
+    queryClient.setQueryData(userJobsKey, (prev = []) =>
       prev.filter(job => !jobIds.includes(job._id))
     );
-  }, [queryClient, JOBS_KEY]);
+  }, [queryClient, userJobsKey]);
 
   const fetchJobs = useCallback((force = false) => {
-    if (force) queryClient.invalidateQueries({ queryKey: JOBS_KEY });
+    if (force) queryClient.invalidateQueries({ queryKey: userJobsKey });
     else refetch();
-  }, [queryClient, refetch, JOBS_KEY]);
+  }, [queryClient, refetch, userJobsKey]);
 
   const refresh = useCallback(() => {
-    queryClient.invalidateQueries({ queryKey: JOBS_KEY });
-  }, [queryClient, JOBS_KEY]);
+    queryClient.invalidateQueries({ queryKey: userJobsKey });
+  }, [queryClient, userJobsKey]);
 
   const refreshGmailStatus = useCallback(() => {
     refetchGmailStatus();
