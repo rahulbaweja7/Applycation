@@ -1,11 +1,11 @@
 const express = require('express');
 const logger = require('../utils/logger').child({ module: 'gmail-routes' });
-const jwt = require('jsonwebtoken');
 const { randomUUID } = require('crypto');
 const { isAuthenticated } = require('../middleware/auth');
 const { generateAuthUrl, getTokensFromCode, createGmailService, parseJobApplicationFromEmail } = require('../gmailAuth');
 const GmailToken = require('../models/GmailToken');
-const { getCookie } = require('../utils/cookies');
+const { getCookie, setOAuthNonceCookie, clearOAuthNonceCookie, OAUTH_NONCE_COOKIE } = require('../utils/cookies');
+const { createOAuthState, verifyOAuthState, STATE_TTL_SECONDS } = require('../services/gmailOAuthStateService');
 
 // Lazy-load queue so tests that don't set REDIS_URL still run
 const getScanQueue = () => {
@@ -22,25 +22,12 @@ const SCAN_COOLDOWN_MS = 60 * 1000; // 1 minute between scans per user
 const router = express.Router();
 
 // Step 1: Start OAuth
-// Reads the user's JWT from the Authorization header or HttpOnly cookie,
-// embeds their userId in a short-lived state token, then redirects to Google.
-router.get('/auth', async (req, res) => {
+// Requires a live session, then redirects to Google with a single-purpose state
+// token bound to this browser by a nonce cookie.
+router.get('/auth', isAuthenticated, (req, res) => {
   try {
-    let token = null;
-    const authHeader = req.headers.authorization;
-    if (authHeader && authHeader.startsWith('Bearer ')) token = authHeader.substring(7);
-    if (!token) token = getCookie(req, 'token') || null;
-    if (!token) return res.status(401).json({ error: 'Not authenticated' });
-
-    let userId = null;
-    try {
-      const decoded = jwt.verify(token, process.env.JWT_SECRET || 'your-secret-key');
-      userId = String(decoded.id);
-    } catch (_) {
-      return res.status(401).json({ error: 'Invalid token' });
-    }
-
-    const state = jwt.sign({ id: userId }, process.env.JWT_SECRET || 'your-secret-key', { expiresIn: '10m' });
+    const { state, nonce } = createOAuthState(String(req.user._id));
+    setOAuthNonceCookie(res, nonce, STATE_TTL_SECONDS);
     res.redirect(generateAuthUrl(state));
   } catch (e) {
     logger.error({ err: e }, 'Gmail /auth error');
@@ -54,13 +41,13 @@ router.get('/oauth2callback', async (req, res) => {
     const { code, state } = req.query;
     if (!code || !state) return res.status(400).json({ error: 'Missing code or state' });
 
-    let userId = null;
-    try {
-      const decoded = jwt.verify(state, process.env.JWT_SECRET || 'your-secret-key');
-      userId = String(decoded.id);
-    } catch (_) {
+    const nonce = getCookie(req, OAUTH_NONCE_COOKIE);
+    const userId = verifyOAuthState(state, nonce);
+    if (!userId) {
+      logger.warn({ hasNonceCookie: Boolean(nonce) }, 'Gmail OAuth state rejected');
       return res.status(401).json({ error: 'Invalid auth state' });
     }
+    clearOAuthNonceCookie(res);
 
     const tokens = await getTokensFromCode(code);
 

@@ -36,6 +36,18 @@ function setCsrfCookie(res, token) {
   appendSetCookie(res, buildCookie('csrf', encodeURIComponent(token), { httpOnly: false, maxAge: CSRF_MAX_AGE }));
 }
 
+// Ties a Gmail OAuth flow to the browser that started it. SameSite=Lax still
+// sends it on Google's top-level redirect back to the callback.
+const OAUTH_NONCE_COOKIE = 'gmail_oauth_nonce';
+
+function setOAuthNonceCookie(res, nonce, maxAge) {
+  appendSetCookie(res, buildCookie(OAUTH_NONCE_COOKIE, nonce, { httpOnly: true, maxAge }));
+}
+
+function clearOAuthNonceCookie(res) {
+  appendSetCookie(res, buildCookie(OAUTH_NONCE_COOKIE, '', { httpOnly: true, maxAge: 0 }));
+}
+
 // Clears both the host-only and domain-wide variants of each cookie, since a
 // cookie may have been set under either scope depending on COOKIE_DOMAIN history.
 function clearAuthCookies(res) {
@@ -53,4 +65,4 @@ function getCookie(req, name) {
   return found ? decodeURIComponent(found.split('=').slice(1).join('=')) : '';
 }
 
-module.exports = { buildCookie, setAuthCookie, setCsrfCookie, clearAuthCookies, getCookie, TOKEN_MAX_AGE, CSRF_MAX_AGE };
+module.exports = { OAUTH_NONCE_COOKIE, setOAuthNonceCookie, clearOAuthNonceCookie, buildCookie, setAuthCookie, setCsrfCookie, clearAuthCookies, getCookie, TOKEN_MAX_AGE, CSRF_MAX_AGE };

@@ -17,6 +17,7 @@ const {
   forgotPasswordSchema, resetPasswordSchema, contactSchema,
 } = require('../schemas/auth');
 const { setAuthCookie, clearAuthCookies } = require('../utils/cookies');
+const { setPasswordAndRevokeSessions } = require('../services/passwordService');
 
 const router = express.Router();
 // Export user data (jobs + basic profile) – authenticated via cookie or Authorization header
@@ -260,11 +261,9 @@ router.post('/reset-password', authLimiter, validate(resetPasswordSchema), async
       return res.status(400).json({ error: 'Invalid or expired reset token' });
     }
 
-    // Update password
-    user.password = password;
     user.passwordResetToken = undefined;
     user.passwordResetExpires = undefined;
-    await user.save();
+    await setPasswordAndRevokeSessions(user, password);
 
     res.json({ message: 'Password reset successfully' });
 
@@ -358,8 +357,9 @@ router.put('/password', isAuthenticated, passwordLimiter, async (req, res) => {
       }
     }
 
-    user.password = newPassword;
-    await user.save();
+    await setPasswordAndRevokeSessions(user, newPassword);
+    // Keep this browser signed in; every other token is now stale
+    setAuthCookie(res, generateToken(user));
     return res.json({ success: true });
   } catch (e) {
     logger.error({ err: e }, 'Update password error');

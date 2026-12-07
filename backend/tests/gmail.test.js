@@ -15,6 +15,7 @@ jest.mock('../gmailAuth', () => ({
 }));
 
 const app = require('../app');
+const { createOAuthState, verifyOAuthState } = require('../services/gmailOAuthStateService');
 const { generateAuthUrl, getTokensFromCode, createGmailService, parseJobApplicationFromEmail } = require('../gmailAuth');
 
 // ── Fixtures ──────────────────────────────────────────────────────────────────
@@ -64,6 +65,15 @@ async function connectGmail(userId, extra = {}) {
   return GmailToken.create({ userId: String(userId), ...FAKE_TOKENS, ...extra });
 }
 
+/** Headers a signed-in browser sends with every write. */
+const CSRF = { Cookie: 'csrf=test-token', 'X-CSRF-Token': 'test-token' };
+
+/** The state Google echoes back, plus the nonce cookie the starting browser holds. */
+function oauthFlow(userId) {
+  const { state, nonce } = createOAuthState(String(userId));
+  return { state, cookie: `gmail_oauth_nonce=${nonce}` };
+}
+
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 describe('Gmail OAuth flow', () => {
@@ -98,10 +108,11 @@ describe('Gmail OAuth flow', () => {
       expect(res.status).toBe(302);
       expect(res.headers.location).toContain('accounts.google.com');
       expect(generateAuthUrl).toHaveBeenCalledTimes(1);
-      // state must be a JWT containing the user's id
+      // state must be a JWT containing the user's id, unusable as a login token
       const stateJwt = generateAuthUrl.mock.calls[0][0];
-      const decoded = jwt.verify(stateJwt, process.env.JWT_SECRET);
-      expect(decoded).toHaveProperty('id');
+      const nonce = res.headers['set-cookie'].find((c) => c.startsWith('gmail_oauth_nonce=')).split(/[=;]/)[1];
+      expect(verifyOAuthState(stateJwt, nonce)).not.toBeNull();
+      expect(() => jwt.verify(stateJwt, process.env.JWT_SECRET)).toThrow();
     });
 
     it('redirects when authenticated via HttpOnly cookie', async () => {
@@ -126,7 +137,7 @@ describe('Gmail OAuth flow', () => {
         .get('/api/gmail/auth')
         .set('Authorization', 'Bearer not.a.real.jwt');
       expect(res.status).toBe(401);
-      expect(res.body.error).toBe('Invalid token');
+      expect(res.body.error).toBe('Not authenticated');
     });
 
     it('state JWT expires in ~10 minutes', async () => {
@@ -148,10 +159,11 @@ describe('Gmail OAuth flow', () => {
   describe('GET /api/gmail/oauth2callback', () => {
     it('stores tokens in DB and redirects to dashboard on success', async () => {
       const { user } = await createUser();
-      const state = jwt.sign({ id: String(user._id) }, process.env.JWT_SECRET, { expiresIn: '10m' });
+      const { state, cookie } = oauthFlow(user._id);
 
       const res = await request(app)
         .get('/api/gmail/oauth2callback')
+        .set('Cookie', cookie)
         .query({ code: 'auth-code-from-google', state });
 
       expect(res.status).toBe(302);
@@ -166,12 +178,12 @@ describe('Gmail OAuth flow', () => {
 
     it('upserts token on reconnect — does not create duplicate', async () => {
       const { user } = await createUser();
-      const state = jwt.sign({ id: String(user._id) }, process.env.JWT_SECRET, { expiresIn: '10m' });
+      const { state, cookie } = oauthFlow(user._id);
 
-      await request(app).get('/api/gmail/oauth2callback').query({ code: 'code1', state });
+      await request(app).get('/api/gmail/oauth2callback').set('Cookie', cookie).query({ code: 'code1', state });
       const newTokens = { ...FAKE_TOKENS, access_token: 'ya29.new-access-token' };
       getTokensFromCode.mockResolvedValueOnce(newTokens);
-      await request(app).get('/api/gmail/oauth2callback').query({ code: 'code2', state });
+      await request(app).get('/api/gmail/oauth2callback').set('Cookie', cookie).query({ code: 'code2', state });
 
       const docs = await GmailToken.find({ userId: String(user._id) });
       expect(docs).toHaveLength(1);
@@ -203,11 +215,12 @@ describe('Gmail OAuth flow', () => {
 
     it('redirects to gmail_error=true when getTokensFromCode throws', async () => {
       const { user } = await createUser();
-      const state = jwt.sign({ id: String(user._id) }, process.env.JWT_SECRET, { expiresIn: '10m' });
+      const { state, cookie } = oauthFlow(user._id);
       getTokensFromCode.mockRejectedValueOnce(new Error('Google API error'));
 
       const res = await request(app)
         .get('/api/gmail/oauth2callback')
+        .set('Cookie', cookie)
         .query({ code: 'bad-code', state });
 
       expect(res.status).toBe(302);
@@ -385,6 +398,7 @@ describe('Gmail OAuth flow', () => {
 
       await request(app)
         .post('/api/gmail/mark-processed')
+        .set(CSRF)
         .set('Authorization', `Bearer ${token}`)
         .send({ emailId: 'msg_xyz' })
         .expect(200);
@@ -398,11 +412,13 @@ describe('Gmail OAuth flow', () => {
 
       await request(app)
         .post('/api/gmail/mark-processed')
+        .set(CSRF)
         .set('Authorization', `Bearer ${token}`)
         .send({ emailId: 'msg_xyz' });
 
       await request(app)
         .post('/api/gmail/mark-processed')
+        .set(CSRF)
         .set('Authorization', `Bearer ${token}`)
         .send({ emailId: 'msg_xyz' });
 
@@ -415,6 +431,7 @@ describe('Gmail OAuth flow', () => {
 
       const res = await request(app)
         .post('/api/gmail/mark-processed')
+        .set(CSRF)
         .set('Authorization', `Bearer ${token}`)
         .send({});
 
@@ -424,6 +441,7 @@ describe('Gmail OAuth flow', () => {
     it('returns 401 without auth', async () => {
       const res = await request(app)
         .post('/api/gmail/mark-processed')
+        .set(CSRF)
         .send({ emailId: 'msg_xyz' });
       expect(res.status).toBe(401);
     });
@@ -438,6 +456,7 @@ describe('Gmail OAuth flow', () => {
 
       await request(app)
         .delete('/api/gmail/disconnect')
+        .set(CSRF)
         .set('Authorization', `Bearer ${token}`)
         .expect(200);
 
@@ -451,6 +470,7 @@ describe('Gmail OAuth flow', () => {
 
       await request(app)
         .delete('/api/gmail/disconnect')
+        .set(CSRF)
         .set('Authorization', `Bearer ${token}`);
 
       const res = await request(app)
@@ -466,13 +486,14 @@ describe('Gmail OAuth flow', () => {
 
       const res = await request(app)
         .delete('/api/gmail/disconnect')
+        .set(CSRF)
         .set('Authorization', `Bearer ${token}`);
 
       expect(res.status).toBe(200);
     });
 
     it('returns 401 without auth', async () => {
-      const res = await request(app).delete('/api/gmail/disconnect');
+      const res = await request(app).delete('/api/gmail/disconnect').set(CSRF);
       expect(res.status).toBe(401);
     });
   });
@@ -496,9 +517,10 @@ describe('Gmail OAuth flow', () => {
       expect(authRes.status).toBe(302);
 
       // 3. Simulate Google callback — store tokens
-      const state = jwt.sign({ id: String(user._id) }, process.env.JWT_SECRET, { expiresIn: '10m' });
+      const { state, cookie } = oauthFlow(user._id);
       const callbackRes = await request(app)
         .get('/api/gmail/oauth2callback')
+        .set('Cookie', cookie)
         .query({ code: 'auth-code', state });
       expect(callbackRes.status).toBe(302);
       expect(callbackRes.headers.location).toContain('gmail_connected=true');
@@ -529,6 +551,7 @@ describe('Gmail OAuth flow', () => {
       // 6. Disconnect
       await request(app)
         .delete('/api/gmail/disconnect')
+        .set(CSRF)
         .set('Authorization', `Bearer ${token}`);
 
       statusRes = await request(app)
