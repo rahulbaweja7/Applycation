@@ -134,3 +134,28 @@ describe('password changes revoke other sessions', () => {
     await me(token).expect(401);
   });
 });
+
+describe('gmailOAuthStateService', () => {
+  const { createOAuthState, verifyOAuthState } = require('../services/gmailOAuthStateService');
+
+  it('returns the user id only for the matching nonce', () => {
+    const { state, nonce } = createOAuthState('user-1');
+    expect(verifyOAuthState(state, nonce)).toBe('user-1');
+    expect(verifyOAuthState(state, 'wrong')).toBeNull();
+    expect(verifyOAuthState(state, '')).toBeNull();
+    expect(verifyOAuthState('garbage', nonce)).toBeNull();
+  });
+});
+
+describe('setPasswordAndRevokeSessions', () => {
+  const { setPasswordAndRevokeSessions } = require('../services/passwordService');
+
+  it('stores the new password hashed and bumps tokenVersion', async () => {
+    const { user } = await makeUser();
+    await setPasswordAndRevokeSessions(user, 'another-pass');
+    const saved = await User.findById(user._id);
+    expect(saved.tokenVersion).toBe(1);
+    expect(saved.password).not.toBe('another-pass');
+    expect(await saved.comparePassword('another-pass')).toBe(true);
+  });
+});

@@ -7,8 +7,7 @@ const { Redis } = require('ioredis');
 const passport = require('passport');
 const { setupSecurity } = require('./middleware/security');
 const { notFound, errorHandler } = require('./middleware/errorHandler');
-const crypto = require('crypto');
-const { getCookie, setCsrfCookie } = require('./utils/cookies');
+const { issueCsrfCookie, verifyCsrf } = require('./middleware/csrf');
 
 const app = express();
 
@@ -148,36 +147,12 @@ const authRoutes = require('./routes/auth');
 const gmailRoutes = require('./routes/gmail');
 const { isAuthenticated } = require('./middleware/auth');
 
+// CSRF must be mounted before every router that changes state
+app.use(issueCsrfCookie);
+app.use(verifyCsrf);
+
 app.use('/api/auth', authRoutes);
 app.use('/api/gmail', gmailRoutes);
-
-// Lightweight CSRF protection (double-submit cookie):
-// - Server issues a non-HttpOnly `csrf` cookie with a random token
-// - Client mirrors it in `X-CSRF-Token` header for state-changing requests
-const CSRF_COOKIE_NAME = 'csrf';
-const regenerateCsrfIfMissing = (req, res, next) => {
-  // Reuse existing token if present on the request; otherwise, create a new one
-  const existingToken = getCookie(req, CSRF_COOKIE_NAME);
-  const token = existingToken || crypto.randomBytes(24).toString('hex');
-  setCsrfCookie(res, token);
-  return next();
-};
-
-const verifyCsrf = (req, res, next) => {
-  // Skip safe methods
-  const method = (req.method || 'GET').toUpperCase();
-  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return next();
-
-  const cookieToken = getCookie(req, CSRF_COOKIE_NAME);
-  const headerToken = req.get('X-CSRF-Token') || req.get('x-csrf-token') || '';
-  if (!cookieToken || !headerToken || cookieToken !== headerToken) {
-    return res.status(403).json({ error: 'CSRF validation failed' });
-  }
-  return next();
-};
-
-app.use(regenerateCsrfIfMissing);
-app.use(verifyCsrf);
 
 // Health check (basic ping)
 app.get('/healthz', (req, res) => {
