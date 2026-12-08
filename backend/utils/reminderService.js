@@ -1,7 +1,11 @@
 const nodemailer = require('nodemailer');
 const he = require('he');
+const logger = require('./logger').child({ module: 'reminderService' });
+const { unsubscribeUrl } = require('../services/unsubscribeService');
 
 const STALE_DAYS = 14;
+const MIN_DAYS_BETWEEN_EMAILS = 7;
+const ACTIVE_STATUSES = ['Applied', 'Online Assessment', 'Phone Interview', 'Technical Interview', 'Final Interview'];
 const MS_PER_DAY = 86400000;
 
 const createTransporter = () => nodemailer.createTransport({
@@ -9,17 +13,23 @@ const createTransporter = () => nodemailer.createTransport({
   auth: { user: process.env.EMAIL_USER, pass: process.env.EMAIL_PASS },
 });
 
+const appliedOn = (job) => (job.dateApplied ? ` (Applied ${new Date(job.dateApplied).toLocaleDateString()})` : '');
+
 const sendReminderEmail = async (user, staleJobs) => {
-  if (!process.env.EMAIL_USER || !process.env.EMAIL_PASS) return;
+  const unsubscribe = unsubscribeUrl(String(user._id));
   const transporter = createTransporter();
   const jobList = staleJobs
     .slice(0, 5)
-    .map(j => `<li><strong>${he.escape(j.company)}</strong> — ${he.escape(j.role)} (Applied ${new Date(j.dateApplied).toLocaleDateString()})</li>`)
+    .map(j => `<li><strong>${he.escape(j.company)}</strong> — ${he.escape(j.role)}${appliedOn(j)}</li>`)
     .join('');
   const more = staleJobs.length > 5 ? `<p>…and ${staleJobs.length - 5} more.</p>` : '';
   await transporter.sendMail({
     from: `Internly <${process.env.EMAIL_USER}>`,
     to: user.email,
+    headers: {
+      'List-Unsubscribe': `<${unsubscribe}>`,
+      'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+    },
     subject: `${staleJobs.length} application${staleJobs.length !== 1 ? 's' : ''} haven't had updates in ${STALE_DAYS}+ days`,
     html: `
       <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto">
@@ -34,22 +44,32 @@ const sendReminderEmail = async (user, staleJobs) => {
         </a>
         <p style="color:#9ca3af;font-size:12px;margin-top:24px">
           You're receiving this because you have an Internly account.
+          <a href="${unsubscribe}" style="color:#9ca3af">Unsubscribe</a>
         </p>
       </div>`,
   });
 };
 
+/**
+ * Emails each user about applications that have gone quiet. Each job is
+ * mentioned once until it changes, and each user hears from us at most once a
+ * week. A user is only marked after a successful send, so a rerun retries
+ * exactly the ones that failed.
+ * @returns {Promise<void>}
+ */
 const runReminders = async () => {
   if (process.env.NODE_ENV === 'test') return;
+  // Without a mail account nothing is sent, so nothing may be marked as sent
+  if (!process.env.EMAIL_USER || !process.env.EMAIL_PASS) return;
   const Job = require('../models/Job');
   const User = require('../models/User');
-  const cutoff = new Date(Date.now() - STALE_DAYS * MS_PER_DAY);
-  const activeStatuses = ['Applied', 'Online Assessment', 'Phone Interview', 'Technical Interview', 'Final Interview'];
+  const now = Date.now();
 
   const staleJobs = await Job.find({
-    status: { $in: activeStatuses },
-    updatedAt: { $lt: cutoff },
-  }).lean();
+    status: { $in: ACTIVE_STATUSES },
+    updatedAt: { $lt: new Date(now - STALE_DAYS * MS_PER_DAY) },
+    $or: [{ reminderSentAt: null }, { $expr: { $lt: ['$reminderSentAt', '$updatedAt'] } }],
+  }).select('userId company role dateApplied').lean();
 
   if (staleJobs.length === 0) return;
 
@@ -60,10 +80,27 @@ const runReminders = async () => {
     return acc;
   }, {});
 
-  for (const [userId, jobs] of Object.entries(byUser)) {
-    const user = await User.findById(userId).lean();
-    if (!user || !user.email || !user.isEmailVerified) continue;
-    await sendReminderEmail(user, jobs);
+  const users = await User.find({
+    _id: { $in: Object.keys(byUser) },
+    isEmailVerified: true,
+    emailRemindersEnabled: { $ne: false },
+    $or: [
+      { lastReminderSentAt: null },
+      { lastReminderSentAt: { $lt: new Date(now - MIN_DAYS_BETWEEN_EMAILS * MS_PER_DAY) } },
+    ],
+  }).select('email name').lean();
+
+  for (const user of users) {
+    const jobs = byUser[String(user._id)];
+    try {
+      await sendReminderEmail(user, jobs);
+      const sentAt = new Date();
+      // timestamps: false, or marking a job would count as updating it
+      await Job.updateMany({ _id: { $in: jobs.map((j) => j._id) } }, { reminderSentAt: sentAt }, { timestamps: false });
+      await User.updateOne({ _id: user._id }, { lastReminderSentAt: sentAt });
+    } catch (error) {
+      logger.error({ err: error, userId: user._id }, 'Failed to send reminder');
+    }
   }
 };
 

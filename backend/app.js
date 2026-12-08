@@ -153,6 +153,7 @@ app.use(verifyCsrf);
 
 app.use('/api/auth', authRoutes);
 app.use('/api/gmail', gmailRoutes);
+app.use('/api/reminders', require('./routes/reminders'));
 
 // Health check (basic ping)
 app.get('/healthz', (req, res) => {

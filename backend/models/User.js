@@ -58,6 +58,10 @@ const userSchema = new mongoose.Schema({
   // Incremented to invalidate all existing JWTs (logout all sessions)
   tokenVersion: { type: Number, default: 0 },
 
+  // Stale-application reminder emails
+  emailRemindersEnabled: { type: Boolean, default: true },
+  lastReminderSentAt: { type: Date },
+
   // Stamped on every login/OAuth
   lastLoginAt: { type: Date },
 

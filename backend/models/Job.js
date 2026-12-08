@@ -35,6 +35,8 @@ const jobSchema = new mongoose.Schema(
     dateApplied:   { type: Date },
     interviewDate: { type: Date },
     notes:         { type: String, maxlength: 5000 },
+    // When a reminder last mentioned this job; eligible again once it is updated
+    reminderSentAt: { type: Date },
     emailId:     { type: String },
 
     normalizedCompany: { type: String, index: true },
@@ -44,6 +46,9 @@ const jobSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+
+// Daily reminder scan: active statuses not updated recently
+jobSchema.index({ status: 1, updatedAt: 1 });
 
 const normalizeKey = (value) =>
   (value || '')

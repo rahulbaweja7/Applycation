@@ -163,3 +163,23 @@ describe('unsubscribe', () => {
     expect(await enabled(user)).toBe(true);
   });
 });
+
+describe('unsubscribeService', () => {
+  const {
+    createUnsubscribeToken, verifyUnsubscribeToken, unsubscribeUrl,
+  } = require('../services/unsubscribeService');
+  const id = 'a'.repeat(24);
+
+  it('accepts only its own tokens', () => {
+    expect(verifyUnsubscribeToken(createUnsubscribeToken(id))).toBe(id);
+    expect(verifyUnsubscribeToken(`${id}.abc`)).toBeNull();
+    expect(verifyUnsubscribeToken('')).toBeNull();
+  });
+
+  it('finds the public API origin from the OAuth callback when BACKEND_URL is unset', () => {
+    delete process.env.BACKEND_URL;
+    process.env.GOOGLE_AUTH_CALLBACK_URL = 'https://api.callback.test/api/auth/google/callback';
+    expect(unsubscribeUrl(id).startsWith('https://api.callback.test/api/reminders/unsubscribe?token=')).toBe(true);
+    delete process.env.GOOGLE_AUTH_CALLBACK_URL;
+  });
+});
