@@ -11,16 +11,14 @@ const SCAN_RESULT_KEY = /^gmail_import_.+_(apps_v1|last_scan_at)$/;
 export const gmailImportKey = (userId, suffix) => `gmail_import_${userId}_${suffix}`;
 
 /**
- * Whether this browser is still signed in as the given user. Reads the stored
- * session, which every tab shares and logout removes.
- * @param {string} userId
- * @returns {boolean}
+ * The user id in the stored session, which every tab shares and logout removes.
+ * @returns {string|null} null when signed out or the browser could not store it
  */
-export const isSignedInAs = (userId) => {
+export const storedSessionUserId = () => {
   try {
-    return JSON.parse(localStorage.getItem('user'))?._id === userId;
+    return JSON.parse(localStorage.getItem('user'))?._id ?? null;
   } catch (_) {
-    return false;
+    return null;
   }
 };
 

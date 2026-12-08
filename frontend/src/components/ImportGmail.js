@@ -15,12 +15,15 @@ import { useAuth } from '../contexts/AuthContext';
 import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Mail } from 'lucide-react';
 import { trackEvent } from '../utils/analytics';
 import { JOB_STATUSES } from '../constants/jobStatuses';
-import { gmailImportKey, isSignedInAs } from '../lib/gmailImportCache';
+import { gmailImportKey, storedSessionUserId } from '../lib/gmailImportCache';
 
 const POLL_INTERVAL_MS = 2000;
 const POLL_TIMEOUT_MS = 120_000;
 // Most jobs POST /api/jobs/bulk accepts in one request (backend/schemas/job.js)
 const BULK_IMPORT_BATCH_SIZE = 200;
+// Users with a bulk import running. Module scope, because an import outlives the
+// page that started it and sending the same jobs twice at once duplicates them.
+const importingUsers = new Set();
 
 export default function ImportGmail() {
   const navigate = useNavigate();
@@ -49,7 +52,7 @@ export default function ImportGmail() {
 
   const saveCache = (list) => {
     // A request that finishes after logout must not put email content back
-    if (!isSignedInAs(userId)) return;
+    if (storedSessionUserId() !== userId) return;
     try {
       localStorage.setItem(storageKey('apps_v1'), JSON.stringify(list || []));
       localStorage.setItem(storageKey('last_scan_at'), new Date().toISOString());
@@ -235,12 +238,23 @@ export default function ImportGmail() {
   // carry whichever session cookie is current.
   const addAll = async () => {
     if (!filtered.length) return;
+    if (importingUsers.has(userId)) {
+      toast.info('An import is still finishing. Try again in a moment.');
+      return;
+    }
+    importingUsers.add(userId);
     setAdding(true);
+    // A browser that could not store the user must still be able to import
+    const storedAtStart = storedSessionUserId();
+    const sameSession = () => {
+      const current = storedSessionUserId();
+      return current === userId || (current === null && storedAtStart === null);
+    };
     const totals = { created: 0, updated: 0, skipped: 0 };
     let remaining = apps;
     try {
       for (let i = 0; i < filtered.length; i += BULK_IMPORT_BATCH_SIZE) {
-        if (!mountedRef.current || !isSignedInAs(userId)) return;
+        if (!mountedRef.current || !sameSession()) return;
         const batch = filtered.slice(i, i + BULK_IMPORT_BATCH_SIZE);
         const jobs = batch.map((a) => ({
           company: a.company,
@@ -265,7 +279,7 @@ export default function ImportGmail() {
         saveCache(remaining);
       }
 
-      if (!isSignedInAs(userId)) return;
+      if (!sameSession()) return;
       trackEvent('gmail_bulk_imported', totals);
       const parts = [];
       if (totals.created > 0) parts.push(`${totals.created} added`);
@@ -275,6 +289,7 @@ export default function ImportGmail() {
     } catch (e) {
       toast.error(e?.response?.data?.error || 'Failed to import applications');
     } finally {
+      importingUsers.delete(userId);
       await fetchJobs();
       setAdding(false);
     }
