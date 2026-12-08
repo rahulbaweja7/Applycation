@@ -21,9 +21,9 @@ const POLL_INTERVAL_MS = 2000;
 const POLL_TIMEOUT_MS = 120_000;
 // Most jobs POST /api/jobs/bulk accepts in one request (backend/schemas/job.js)
 const BULK_IMPORT_BATCH_SIZE = 200;
-// Users with a bulk import running. Module scope, because an import outlives the
-// page that started it and sending the same jobs twice at once duplicates them.
-const importingUsers = new Set();
+// Running bulk imports by user id, each resolving when it finishes. Module scope,
+// because an import outlives the page that started it.
+const runningImports = new Map();
 
 export default function ImportGmail() {
   const navigate = useNavigate();
@@ -238,11 +238,8 @@ export default function ImportGmail() {
   // carry whichever session cookie is current.
   const addAll = async () => {
     if (!filtered.length) return;
-    if (importingUsers.has(userId)) {
-      toast.info('An import is still finishing. Try again in a moment.');
-      return;
-    }
-    importingUsers.add(userId);
+    let markFinished;
+    runningImports.set(userId, new Promise((resolve) => { markFinished = resolve; }));
     setAdding(true);
     // A browser that could not store the user must still be able to import
     const storedAtStart = storedSessionUserId();
@@ -289,7 +286,8 @@ export default function ImportGmail() {
     } catch (e) {
       toast.error(e?.response?.data?.error || 'Failed to import applications');
     } finally {
-      importingUsers.delete(userId);
+      runningImports.delete(userId);
+      markFinished();
       await fetchJobs();
       setAdding(false);
     }
@@ -304,6 +302,12 @@ export default function ImportGmail() {
     refreshStatus();
     fetchJobs();
     loadCache();
+    // Stay locked while an earlier visit's import finishes, then show what is left
+    const running = runningImports.get(userId);
+    if (running) {
+      setAdding(true);
+      running.then(() => { loadCache(); setAdding(false); });
+    }
     try {
       const scanId = localStorage.getItem(storageKey('pending_scan_id'));
       if (scanId) {
