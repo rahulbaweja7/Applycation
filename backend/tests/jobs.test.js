@@ -27,8 +27,7 @@ async function createUser(overrides = {}) {
  * requests (POST/PUT/DELETE) must mirror the csrf cookie in X-CSRF-Token.
  */
 function authed(method, path, jwtToken) {
-  return request(app)
-    [method](path)
+  return request(app)[method](path)
     .set('Authorization', `Bearer ${jwtToken}`)
     .set('Cookie', `csrf=${CSRF_TOKEN}`)
     .set('X-CSRF-Token', CSRF_TOKEN);
