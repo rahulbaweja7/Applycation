@@ -119,3 +119,21 @@ test('cannot import while a scan is still running', async () => {
   render(<MemoryRouter><ImportGmail /></MemoryRouter>);
   expect((await screen.findByRole('button', { name: /add all/i })).disabled).toBe(true);
 });
+
+test('still imports when the browser could not store the signed-in user', async () => {
+  localStorage.removeItem('user');
+  seed(makeApps(250));
+  await addAll();
+  await waitFor(() => expect(batches).toEqual([200, 50]));
+});
+
+test('a reopened page cannot send a batch that is still in flight', async () => {
+  const { view, finish } = await startHeldImport();
+  view.unmount();
+  render(<MemoryRouter><ImportGmail /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole('button', { name: /add all/i }));
+  await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+  expect(batches).toEqual([200]);
+  gate = null;
+  await finish();
+});
