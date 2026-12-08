@@ -164,6 +164,76 @@ describe('unsubscribe', () => {
   });
 });
 
+describe('unsubscribe from a real browser', () => {
+  it.each(['unsubscribe', 'resubscribe'])('%s accepts a form posted from the API origin itself', async (action) => {
+    const user = await makeUser();
+    const { createUnsubscribeToken } = require('../services/unsubscribeService');
+    await request(app)
+      .post(`/api/reminders/${action}?token=${createUnsubscribeToken(String(user._id))}`)
+      .set('Origin', 'https://api.example.test')
+      .type('form')
+      .expect(200);
+  });
+
+  it('keeps the token out of error logs', async () => {
+    const { logger } = require('../middleware/errorHandler');
+    const spy = jest.spyOn(logger, 'warn').mockImplementation(() => {});
+    await request(app)
+      .post('/api/reminders/unsubscribe?token=super-secret-token')
+      .set('Content-Type', 'application/json')
+      .send('{not json');
+    expect(spy).toHaveBeenCalled();
+    expect(JSON.stringify(spy.mock.calls)).not.toContain('super-secret-token');
+    spy.mockRestore();
+  });
+});
+
+describe('what counts as already reminded', () => {
+  it('leaves jobs the email did not name for the next one', async () => {
+    const user = await makeUser();
+    for (let i = 1; i <= 6; i += 1) await makeStaleJob(user._id, `Company${i}`);
+    await run();
+    const first = sendMail.mock.calls[0][0].html;
+    await ageLastEmail(user._id, 8);
+    await run();
+
+    expect(sendMail).toHaveBeenCalledTimes(2);
+    const unnamed = [1, 2, 3, 4, 5, 6].filter((i) => !first.includes(`Company${i}<`));
+    expect(unnamed).toHaveLength(1);
+    expect(sendMail.mock.calls[1][0].html).toContain(`Company${unnamed[0]}<`);
+  });
+
+  it('does not mark a job that changed while the email was sending', async () => {
+    const user = await makeUser();
+    const job = await makeStaleJob(user._id);
+    sendMail.mockImplementationOnce(async () => { await Job.updateOne({ _id: job._id }, { notes: 'edited' }); });
+    await run();
+    expect((await Job.findById(job._id).lean()).reminderSentAt).toBeUndefined();
+  });
+
+  it('keeps the weekly limit when recording the jobs fails after a send', async () => {
+    const user = await makeUser();
+    await makeStaleJob(user._id);
+    const spy = jest.spyOn(Job, 'updateMany').mockRejectedValueOnce(new Error('db down'));
+    await run();
+    await run();
+    spy.mockRestore();
+    expect(sendMail).toHaveBeenCalledTimes(1);
+  });
+
+  it('honours an unsubscribe made while the run is in progress', async () => {
+    const first = await makeUser('first@example.com');
+    const second = await makeUser('second@example.com');
+    await makeStaleJob(first._id);
+    await makeStaleJob(second._id);
+    sendMail.mockImplementationOnce(async ({ to }) => {
+      await User.updateMany({ email: { $ne: to } }, { emailRemindersEnabled: false });
+    });
+    await run();
+    expect(sendMail).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('unsubscribeService', () => {
   const {
     createUnsubscribeToken, verifyUnsubscribeToken, unsubscribeUrl,
