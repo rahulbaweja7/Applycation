@@ -19,6 +19,8 @@ import { gmailImportKey } from '../lib/gmailImportCache';
 
 const POLL_INTERVAL_MS = 2000;
 const POLL_TIMEOUT_MS = 120_000;
+// Most jobs POST /api/jobs/bulk accepts in one request (backend/schemas/job.js)
+const BULK_IMPORT_BATCH_SIZE = 200;
 
 export default function ImportGmail() {
   const navigate = useNavigate();
@@ -226,39 +228,49 @@ export default function ImportGmail() {
     }
   };
 
-  // Single POST /api/jobs/bulk replaces N sequential requests
+  // Imports in batches. Each batch leaves the list only once the server has saved
+  // it, so a failure keeps the rest (and anything hidden by search) for a retry.
   const addAll = async () => {
     if (!filtered.length) return;
     setAdding(true);
+    const totals = { created: 0, updated: 0, skipped: 0 };
+    let remaining = apps;
     try {
-      const jobs = filtered.map((a) => ({
-        company: a.company,
-        role: a.position,
-        location: a.location || '',
-        status: a.status,
-        stipend: '',
-        dateApplied: a.appliedDate,
-        notes: `Imported from Gmail\nSubject: ${a.subject || ''}\nSnippet: ${a.snippet || ''}`,
-        emailId: a.emailId,
-        subject: a.subject,
-      }));
+      for (let i = 0; i < filtered.length; i += BULK_IMPORT_BATCH_SIZE) {
+        const batch = filtered.slice(i, i + BULK_IMPORT_BATCH_SIZE);
+        const jobs = batch.map((a) => ({
+          company: a.company,
+          role: a.position,
+          location: a.location || '',
+          status: a.status,
+          stipend: '',
+          dateApplied: a.appliedDate,
+          notes: `Imported from Gmail\nSubject: ${a.subject || ''}\nSnippet: ${a.snippet || ''}`,
+          emailId: a.emailId,
+          subject: a.subject,
+        }));
 
-      const res = await axios.post(`${config.API_BASE_URL}/api/jobs/bulk`, { jobs });
-      const { created, updated, skipped } = res.data;
+        const res = await axios.post(`${config.API_BASE_URL}/api/jobs/bulk`, { jobs });
+        totals.created += res.data.created;
+        totals.updated += res.data.updated;
+        totals.skipped += res.data.skipped;
 
-      trackEvent('gmail_bulk_imported', { created, updated, skipped });
-      setApps([]);
-      saveCache([]);
-      await fetchJobs();
+        const sent = new Set(batch);
+        remaining = remaining.filter((a) => !sent.has(a));
+        setApps(remaining);
+        saveCache(remaining);
+      }
 
+      trackEvent('gmail_bulk_imported', totals);
       const parts = [];
-      if (created > 0) parts.push(`${created} added`);
-      if (updated > 0) parts.push(`${updated} updated`);
-      if (skipped > 0) parts.push(`${skipped} already tracked`);
+      if (totals.created > 0) parts.push(`${totals.created} added`);
+      if (totals.updated > 0) parts.push(`${totals.updated} updated`);
+      if (totals.skipped > 0) parts.push(`${totals.skipped} already tracked`);
       toast.success(parts.join(', ') || 'Done');
     } catch (e) {
       toast.error(e?.response?.data?.error || 'Failed to import applications');
     } finally {
+      await fetchJobs();
       setAdding(false);
     }
   };
