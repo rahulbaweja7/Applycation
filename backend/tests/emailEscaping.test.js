@@ -25,7 +25,7 @@ const sentHtml = () => sendMail.mock.calls[0][0].html;
 
 const expectEscaped = () => {
   expect(sentHtml()).not.toContain('<a href="https://evil.example">');
-  expect(sentHtml()).toContain('&#x3C;a href=');
+  expect(sentHtml()).toContain('&lt;a href=&quot;https://evil.example&quot;&gt;');
 };
 
 it.each([
