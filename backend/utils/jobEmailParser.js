@@ -227,7 +227,7 @@ const cleanCompany = (name) => {
     .replace(/\s+team$/i, '')
     .replace(/\s+successfully submitted$/i, '')
     .replace(/\s+apply\s+to\s+similar\s+jobs\?/gi, '')
-    .replace(/[^\w\s&.'\-]/g, '')  // preserve apostrophes for "McDonald's", "O'Reilly"
+    .replace(/[^\w\s&.'-]/g, '')  // preserve apostrophes for "McDonald's", "O'Reilly"
     .trim();
   return toTitleCasePreserve(cleaned.split(' ').slice(0, 5).join(' '));
 };
@@ -313,16 +313,16 @@ const extractCandidateRoles = (subject, snippet, bodyText) => {
 
   const s = subject || '';
   // Subject: "Role - Action" format (e.g., "Software Engineer - Interview Invitation")
-  const dashSubj = s.match(/^([A-Za-z][A-Za-z0-9 /&.\-]{3,60}?)\s*[-–|]\s*(?:interview|application|assessment|offer|invitation|update|next steps|your|congratulations)/i);
+  const dashSubj = s.match(/^([A-Za-z][A-Za-z0-9 /&.-]{3,60}?)\s*[-–|]\s*(?:interview|application|assessment|offer|invitation|update|next steps|your|congratulations)/i);
   if (dashSubj) pushCandidate(dashSubj[1].trim(), 3);
 
   // Subject role noun patterns
   (s.match(/([A-Za-z/&+\- ]{0,60}?(?:Internship|Intern))(?![A-Za-z])/gi) || []).forEach((m) => pushCandidate(m, 2));
-  (s.match(/((?:[A-Za-z/&+\-]+\s+){0,5}(?:Engineer|Developer|Programmer|Designer|Scientist|Analyst|Manager|Researcher|Architect|Specialist|Consultant|Director|Lead|Principal|Staff)(?:\s+(?:Intern|Internship))?)/gi) || []).forEach((m) => pushCandidate(m, 2));
+  (s.match(/((?:[A-Za-z/&+-]+\s+){0,5}(?:Engineer|Developer|Programmer|Designer|Scientist|Analyst|Manager|Researcher|Architect|Specialist|Consultant|Director|Lead|Principal|Staff)(?:\s+(?:Intern|Internship))?)/gi) || []).forEach((m) => pushCandidate(m, 2));
 
   for (const text of sources) {
     (text.match(/([A-Za-z/&+\- ]{0,60}?(?:Internship|Intern))(?![A-Za-z])/gi) || []).forEach((m) => pushCandidate(m, 1));
-    (text.match(/((?:[A-Za-z/&+\-]+\s+){0,5}(?:Engineer|Developer|Programmer|Designer|Scientist|Analyst|Manager|Researcher|Architect|Specialist|Consultant|Director|Lead|Principal|Staff)(?:\s+(?:Intern|Internship))?)/gi) || []).forEach((m) => pushCandidate(m, 1));
+    (text.match(/((?:[A-Za-z/&+-]+\s+){0,5}(?:Engineer|Developer|Programmer|Designer|Scientist|Analyst|Manager|Researcher|Architect|Specialist|Consultant|Director|Lead|Principal|Staff)(?:\s+(?:Intern|Internship))?)/gi) || []).forEach((m) => pushCandidate(m, 1));
     (text.match(/(?:\b\w+\b\s+){0,3}(?:engineer|developer|designer|scientist|analyst|manager|researcher|architect|specialist|frontend|backend|full\s*stack|data|security|devops|mobile|ios|android)(?:\s+\b\w+\b){0,3}/gi) || []).forEach((m) => pushCandidate(m, 1));
   }
 
@@ -443,7 +443,7 @@ const parseJobEmail = (email) => {
 
   // Subject-specific: "Role Name - Interview Invitation" / "Role Name | Phone Screen"
   const dashSubjRole = subject.match(
-    /^([A-Za-z][A-Za-z0-9 /&.\-]{3,60}?)\s*[-–|]\s*(?:interview|application|assessment|offer|invitation|update|next steps|your|congratulations|we(?:'re| are)|phone|technical|onsite)/i
+    /^([A-Za-z][A-Za-z0-9 /&.-]{3,60}?)\s*[-–|]\s*(?:interview|application|assessment|offer|invitation|update|next steps|your|congratulations|we(?:'re| are)|phone|technical|onsite)/i
   );
   if (dashSubjRole && isLikelyRole(dashSubjRole[1])) {
     position = dashSubjRole[1].trim();

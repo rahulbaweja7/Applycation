@@ -12,27 +12,25 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
       - name: Backend deps
-        run: |
-          cd backend
-          npm ci || npm install
+        run: npm ci
+        working-directory: backend
       - name: Backend lint
-        run: |
-          cd backend
-          npm run lint || true
+        run: npm run lint
+        working-directory: backend
       - name: Backend tests
         env:
           JWT_SECRET: test
           SESSION_SECRET: test
-        run: |
-          cd backend
-          npx jest --runInBand --detectOpenHandles || true
+        run: npm test
+        working-directory: backend
       - name: Frontend deps
-        run: |
-          cd frontend
-          npm ci || npm install
+        run: npm ci
+        working-directory: frontend
+      - name: Frontend tests
+        run: npm test -- --watchAll=false
+        working-directory: frontend
       - name: Frontend build
-        run: |
-          cd frontend
-          npm run build --if-present
+        run: npm run build
+        working-directory: frontend
