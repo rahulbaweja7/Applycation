@@ -81,8 +81,10 @@ const setupSecurity = (app) => {
     app.use(helmet(helmetConfig));
   }
 
-  // CORS
-  app.use(cors(corsOptions));
+  // CORS. The unsubscribe pages are served by the API and post back to it, so the
+  // browser sends the API's own origin. They use no cookies, only the URL token.
+  const corsMiddleware = cors(corsOptions);
+  app.use((req, res, next) => (req.path.startsWith('/api/reminders/') ? next() : corsMiddleware(req, res, next)));
 
   // Rate limiting
   app.use('/api/', apiLimiter);

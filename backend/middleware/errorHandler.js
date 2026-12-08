@@ -10,6 +10,9 @@ class AppError extends Error {
   }
 }
 
+// Unsubscribe and similar links carry their credential in the query string
+const redactTokens = (url) => url.replace(/([?&]token=)[^&]*/gi, '$1[redacted]');
+
 const errorHandler = (err, req, res, next) => {
   let error = { ...err };
   error.message = err.message;
@@ -43,7 +46,7 @@ const errorHandler = (err, req, res, next) => {
   const logLevel = statusCode === 404 ? 'warn' : statusCode >= 500 ? 'error' : 'warn';
   logger[logLevel]({
     err: statusCode >= 500 ? err : undefined,
-    url: req.originalUrl,
+    url: redactTokens(req.originalUrl),
     method: req.method,
     ip: req.ip,
     userAgent: req.get('User-Agent'),
@@ -59,7 +62,7 @@ const errorHandler = (err, req, res, next) => {
 };
 
 const notFound = (req, res, next) => {
-  next(new AppError(`Not Found - ${req.originalUrl}`, 404));
+  next(new AppError(`Not Found - ${redactTokens(req.originalUrl)}`, 404));
 };
 
 const asyncHandler = (fn) => (req, res, next) => {
