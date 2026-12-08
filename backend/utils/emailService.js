@@ -1,4 +1,5 @@
 const nodemailer = require('nodemailer');
+const he = require('he');
 const logger = require('./logger').child({ module: 'emailService' });
 
 // Create transporter (you'll need to configure this with your email service)
@@ -38,7 +39,7 @@ const sendVerificationEmail = async (email, name, token) => {
     html: `
       <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
         <h2 style="color: #3b82f6;">Welcome to Internly!</h2>
-        <p>Hi ${name},</p>
+        <p>Hi ${he.escape(name)},</p>
         <p>Thank you for signing up for Internly. Please verify your email address by clicking the button below:</p>
         <div style="text-align: center; margin: 30px 0;">
           <a href="${verificationUrl}" 
@@ -75,7 +76,7 @@ const sendPasswordResetEmail = async (email, name, token) => {
     html: `
       <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
         <h2 style="color: #3b82f6;">Password Reset Request</h2>
-        <p>Hi ${name},</p>
+        <p>Hi ${he.escape(name)},</p>
         <p>We received a request to reset your password. Click the button below to create a new password:</p>
         <div style="text-align: center; margin: 30px 0;">
           <a href="${resetUrl}" 
