@@ -1,4 +1,5 @@
 const nodemailer = require('nodemailer');
+const he = require('he');
 
 const STALE_DAYS = 14;
 const MS_PER_DAY = 86400000;
@@ -13,7 +14,7 @@ const sendReminderEmail = async (user, staleJobs) => {
   const transporter = createTransporter();
   const jobList = staleJobs
     .slice(0, 5)
-    .map(j => `<li><strong>${j.company}</strong> — ${j.role} (Applied ${new Date(j.dateApplied).toLocaleDateString()})</li>`)
+    .map(j => `<li><strong>${he.escape(j.company)}</strong> — ${he.escape(j.role)} (Applied ${new Date(j.dateApplied).toLocaleDateString()})</li>`)
     .join('');
   const more = staleJobs.length > 5 ? `<p>…and ${staleJobs.length - 5} more.</p>` : '';
   await transporter.sendMail({
@@ -23,7 +24,7 @@ const sendReminderEmail = async (user, staleJobs) => {
     html: `
       <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto">
         <h2 style="color:#3b82f6">Follow-up reminder</h2>
-        <p>Hi ${user.name || 'there'},</p>
+        <p>Hi ${he.escape(user.name || 'there')},</p>
         <p>These applications haven't had a status update in ${STALE_DAYS}+ days — it might be worth following up:</p>
         <ul>${jobList}</ul>
         ${more}
