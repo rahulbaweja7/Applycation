@@ -127,13 +127,16 @@ test('still imports when the browser could not store the signed-in user', async 
   await waitFor(() => expect(batches).toEqual([200, 50]));
 });
 
-test('a reopened page cannot send a batch that is still in flight', async () => {
+test('a reopened page waits for the batch in flight, then offers only what is left', async () => {
   const { view, finish } = await startHeldImport();
   view.unmount();
   render(<MemoryRouter><ImportGmail /></MemoryRouter>);
-  fireEvent.click(await screen.findByRole('button', { name: /add all/i }));
-  await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
-  expect(batches).toEqual([200]);
+  expect((await screen.findByRole('button', { name: /adding/i })).disabled).toBe(true);
+
   gate = null;
   await finish();
+  fireEvent.click(await screen.findByRole('button', { name: 'Add All (250)' }));
+
+  await waitFor(() => expect(saved()).toEqual([]));
+  expect(batches).toEqual([200, 200, 50]);
 });
