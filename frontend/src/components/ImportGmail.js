@@ -15,7 +15,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Mail } from 'lucide-react';
 import { trackEvent } from '../utils/analytics';
 import { JOB_STATUSES } from '../constants/jobStatuses';
-import { gmailImportKey } from '../lib/gmailImportCache';
+import { gmailImportKey, isSignedInAs } from '../lib/gmailImportCache';
 
 const POLL_INTERVAL_MS = 2000;
 const POLL_TIMEOUT_MS = 120_000;
@@ -42,13 +42,14 @@ export default function ImportGmail() {
   const [jumpPage, setJumpPage] = useState('');
   const pollTimerRef = useRef(null);
   const pollStartRef = useRef(null);
+  const mountedRef = useRef(true);
+  const userId = (user?.id || user?._id || 'default').toString();
 
-  const storageKey = (suffix) => {
-    const uid = (user?.id || user?._id || 'default').toString();
-    return gmailImportKey(uid, suffix);
-  };
+  const storageKey = (suffix) => gmailImportKey(userId, suffix);
 
   const saveCache = (list) => {
+    // A request that finishes after logout must not put email content back
+    if (!isSignedInAs(userId)) return;
     try {
       localStorage.setItem(storageKey('apps_v1'), JSON.stringify(list || []));
       localStorage.setItem(storageKey('last_scan_at'), new Date().toISOString());
@@ -230,6 +231,8 @@ export default function ImportGmail() {
 
   // Imports in batches. Each batch leaves the list only once the server has saved
   // it, so a failure keeps the rest (and anything hidden by search) for a retry.
+  // Leaving the page or changing account stops before the next batch: requests
+  // carry whichever session cookie is current.
   const addAll = async () => {
     if (!filtered.length) return;
     setAdding(true);
@@ -237,6 +240,7 @@ export default function ImportGmail() {
     let remaining = apps;
     try {
       for (let i = 0; i < filtered.length; i += BULK_IMPORT_BATCH_SIZE) {
+        if (!mountedRef.current || !isSignedInAs(userId)) return;
         const batch = filtered.slice(i, i + BULK_IMPORT_BATCH_SIZE);
         const jobs = batch.map((a) => ({
           company: a.company,
@@ -261,6 +265,7 @@ export default function ImportGmail() {
         saveCache(remaining);
       }
 
+      if (!isSignedInAs(userId)) return;
       trackEvent('gmail_bulk_imported', totals);
       const parts = [];
       if (totals.created > 0) parts.push(`${totals.created} added`);
@@ -274,6 +279,11 @@ export default function ImportGmail() {
       setAdding(false);
     }
   };
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   useEffect(() => {
     refreshStatus();
@@ -390,7 +400,7 @@ export default function ImportGmail() {
                     )}
                   </div>
                   <div className="flex flex-wrap gap-3 items-center">
-                    <Button variant="outline" onClick={scan} disabled={loading}>{loading ? 'Scanning…' : 'Scan Emails'}</Button>
+                    <Button variant="outline" onClick={scan} disabled={loading || adding}>{loading ? 'Scanning…' : 'Scan Emails'}</Button>
                     <label className="text-xs text-muted-foreground inline-flex items-center gap-2">
                       <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} />
                       Show all
@@ -401,10 +411,10 @@ export default function ImportGmail() {
                       onChange={(e) => setQuery(e.target.value)}
                       className="w-72"
                     />
-                    <Button onClick={addAll} disabled={adding || filtered.length === 0}>
+                    <Button onClick={addAll} disabled={adding || loading || filtered.length === 0}>
                       {adding ? 'Adding…' : `Add All (${filtered.length})`}
                     </Button>
-                    <Button variant="outline" onClick={disconnect}>Disconnect</Button>
+                    <Button variant="outline" onClick={disconnect} disabled={adding}>Disconnect</Button>
                   </div>
                 </div>
               )}
@@ -436,7 +446,7 @@ export default function ImportGmail() {
                           {a.subject && <div className="text-xs text-muted-foreground/70 mt-1 truncate">Subject: {a.subject}</div>}
                         </div>
                         <div className="shrink-0 flex items-center gap-2">
-                          <Button size="sm" variant="outline" onClick={() => setEditing(a)}>Edit</Button>
+                          <Button size="sm" variant="outline" onClick={() => setEditing(a)} disabled={adding}>Edit</Button>
                           {already ? (
                             <Badge variant="outline">Already added</Badge>
                           ) : (
