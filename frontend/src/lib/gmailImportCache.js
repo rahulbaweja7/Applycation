@@ -11,6 +11,18 @@ const SCAN_RESULT_KEY = /^gmail_import_.+_(apps_v1|last_scan_at)$/;
 export const gmailImportKey = (userId, suffix) => `gmail_import_${userId}_${suffix}`;
 
 /**
+ * The user id in the stored session, which every tab shares and logout removes.
+ * @returns {string|null} null when signed out or the browser could not store it
+ */
+export const storedSessionUserId = () => {
+  try {
+    return JSON.parse(localStorage.getItem('user'))?._id ?? null;
+  } catch (_) {
+    return null;
+  }
+};
+
+/**
  * Removes saved scan results. The pending scan id stays: it holds no email
  * content, the server checks its owner, and it is how an unfinished scan is recovered.
  */

@@ -15,10 +15,15 @@ import { useAuth } from '../contexts/AuthContext';
 import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Mail } from 'lucide-react';
 import { trackEvent } from '../utils/analytics';
 import { JOB_STATUSES } from '../constants/jobStatuses';
-import { gmailImportKey } from '../lib/gmailImportCache';
+import { gmailImportKey, storedSessionUserId } from '../lib/gmailImportCache';
 
 const POLL_INTERVAL_MS = 2000;
 const POLL_TIMEOUT_MS = 120_000;
+// Most jobs POST /api/jobs/bulk accepts in one request (backend/schemas/job.js)
+const BULK_IMPORT_BATCH_SIZE = 200;
+// Running bulk imports by user id, each resolving when it finishes. Module scope,
+// because an import outlives the page that started it.
+const runningImports = new Map();
 
 export default function ImportGmail() {
   const navigate = useNavigate();
@@ -40,13 +45,14 @@ export default function ImportGmail() {
   const [jumpPage, setJumpPage] = useState('');
   const pollTimerRef = useRef(null);
   const pollStartRef = useRef(null);
+  const mountedRef = useRef(true);
+  const userId = (user?.id || user?._id || 'default').toString();
 
-  const storageKey = (suffix) => {
-    const uid = (user?.id || user?._id || 'default').toString();
-    return gmailImportKey(uid, suffix);
-  };
+  const storageKey = (suffix) => gmailImportKey(userId, suffix);
 
   const saveCache = (list) => {
+    // A request that finishes after logout must not put email content back
+    if (storedSessionUserId() !== userId) return;
     try {
       localStorage.setItem(storageKey('apps_v1'), JSON.stringify(list || []));
       localStorage.setItem(storageKey('last_scan_at'), new Date().toISOString());
@@ -226,47 +232,82 @@ export default function ImportGmail() {
     }
   };
 
-  // Single POST /api/jobs/bulk replaces N sequential requests
+  // Imports in batches. Each batch leaves the list only once the server has saved
+  // it, so a failure keeps the rest (and anything hidden by search) for a retry.
+  // Leaving the page or changing account stops before the next batch: requests
+  // carry whichever session cookie is current.
   const addAll = async () => {
     if (!filtered.length) return;
+    let markFinished;
+    runningImports.set(userId, new Promise((resolve) => { markFinished = resolve; }));
     setAdding(true);
+    // A browser that could not store the user must still be able to import
+    const storedAtStart = storedSessionUserId();
+    const sameSession = () => {
+      const current = storedSessionUserId();
+      return current === userId || (current === null && storedAtStart === null);
+    };
+    const totals = { created: 0, updated: 0, skipped: 0 };
+    let remaining = apps;
     try {
-      const jobs = filtered.map((a) => ({
-        company: a.company,
-        role: a.position,
-        location: a.location || '',
-        status: a.status,
-        stipend: '',
-        dateApplied: a.appliedDate,
-        notes: `Imported from Gmail\nSubject: ${a.subject || ''}\nSnippet: ${a.snippet || ''}`,
-        emailId: a.emailId,
-        subject: a.subject,
-      }));
+      for (let i = 0; i < filtered.length; i += BULK_IMPORT_BATCH_SIZE) {
+        if (!mountedRef.current || !sameSession()) return;
+        const batch = filtered.slice(i, i + BULK_IMPORT_BATCH_SIZE);
+        const jobs = batch.map((a) => ({
+          company: a.company,
+          role: a.position,
+          location: a.location || '',
+          status: a.status,
+          stipend: '',
+          dateApplied: a.appliedDate,
+          notes: `Imported from Gmail\nSubject: ${a.subject || ''}\nSnippet: ${a.snippet || ''}`,
+          emailId: a.emailId,
+          subject: a.subject,
+        }));
 
-      const res = await axios.post(`${config.API_BASE_URL}/api/jobs/bulk`, { jobs });
-      const { created, updated, skipped } = res.data;
+        const res = await axios.post(`${config.API_BASE_URL}/api/jobs/bulk`, { jobs });
+        totals.created += res.data.created;
+        totals.updated += res.data.updated;
+        totals.skipped += res.data.skipped;
 
-      trackEvent('gmail_bulk_imported', { created, updated, skipped });
-      setApps([]);
-      saveCache([]);
-      await fetchJobs();
+        const sent = new Set(batch);
+        remaining = remaining.filter((a) => !sent.has(a));
+        setApps(remaining);
+        saveCache(remaining);
+      }
 
+      if (!sameSession()) return;
+      trackEvent('gmail_bulk_imported', totals);
       const parts = [];
-      if (created > 0) parts.push(`${created} added`);
-      if (updated > 0) parts.push(`${updated} updated`);
-      if (skipped > 0) parts.push(`${skipped} already tracked`);
+      if (totals.created > 0) parts.push(`${totals.created} added`);
+      if (totals.updated > 0) parts.push(`${totals.updated} updated`);
+      if (totals.skipped > 0) parts.push(`${totals.skipped} already tracked`);
       toast.success(parts.join(', ') || 'Done');
     } catch (e) {
       toast.error(e?.response?.data?.error || 'Failed to import applications');
     } finally {
+      runningImports.delete(userId);
+      markFinished();
+      await fetchJobs();
       setAdding(false);
     }
   };
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
+  useEffect(() => {
     refreshStatus();
     fetchJobs();
     loadCache();
+    // Stay locked while an earlier visit's import finishes, then show what is left
+    const running = runningImports.get(userId);
+    if (running) {
+      setAdding(true);
+      running.then(() => { loadCache(); setAdding(false); });
+    }
     try {
       const scanId = localStorage.getItem(storageKey('pending_scan_id'));
       if (scanId) {
@@ -378,7 +419,7 @@ export default function ImportGmail() {
                     )}
                   </div>
                   <div className="flex flex-wrap gap-3 items-center">
-                    <Button variant="outline" onClick={scan} disabled={loading}>{loading ? 'Scanning…' : 'Scan Emails'}</Button>
+                    <Button variant="outline" onClick={scan} disabled={loading || adding}>{loading ? 'Scanning…' : 'Scan Emails'}</Button>
                     <label className="text-xs text-muted-foreground inline-flex items-center gap-2">
                       <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} />
                       Show all
@@ -389,10 +430,10 @@ export default function ImportGmail() {
                       onChange={(e) => setQuery(e.target.value)}
                       className="w-72"
                     />
-                    <Button onClick={addAll} disabled={adding || filtered.length === 0}>
+                    <Button onClick={addAll} disabled={adding || loading || filtered.length === 0}>
                       {adding ? 'Adding…' : `Add All (${filtered.length})`}
                     </Button>
-                    <Button variant="outline" onClick={disconnect}>Disconnect</Button>
+                    <Button variant="outline" onClick={disconnect} disabled={adding}>Disconnect</Button>
                   </div>
                 </div>
               )}
@@ -424,7 +465,7 @@ export default function ImportGmail() {
                           {a.subject && <div className="text-xs text-muted-foreground/70 mt-1 truncate">Subject: {a.subject}</div>}
                         </div>
                         <div className="shrink-0 flex items-center gap-2">
-                          <Button size="sm" variant="outline" onClick={() => setEditing(a)}>Edit</Button>
+                          <Button size="sm" variant="outline" onClick={() => setEditing(a)} disabled={adding}>Edit</Button>
                           {already ? (
                             <Badge variant="outline">Already added</Badge>
                           ) : (
