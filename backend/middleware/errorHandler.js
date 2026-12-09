@@ -10,6 +10,10 @@ class AppError extends Error {
   }
 }
 
+// Query strings carry credentials (unsubscribe tokens, OAuth codes), under any
+// spelling of the parameter name, so they are never logged.
+const withoutQuery = (url) => url.split('?')[0];
+
 const errorHandler = (err, req, res, next) => {
   let error = { ...err };
   error.message = err.message;
@@ -43,7 +47,7 @@ const errorHandler = (err, req, res, next) => {
   const logLevel = statusCode === 404 ? 'warn' : statusCode >= 500 ? 'error' : 'warn';
   logger[logLevel]({
     err: statusCode >= 500 ? err : undefined,
-    url: req.originalUrl,
+    url: withoutQuery(req.originalUrl),
     method: req.method,
     ip: req.ip,
     userAgent: req.get('User-Agent'),
@@ -59,7 +63,7 @@ const errorHandler = (err, req, res, next) => {
 };
 
 const notFound = (req, res, next) => {
-  next(new AppError(`Not Found - ${req.originalUrl}`, 404));
+  next(new AppError(`Not Found - ${withoutQuery(req.originalUrl)}`, 404));
 };
 
 const asyncHandler = (fn) => (req, res, next) => {

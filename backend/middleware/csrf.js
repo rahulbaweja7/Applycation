@@ -16,6 +16,9 @@ const EXEMPT_PATHS = new Set([
   '/api/auth/forgot-password',
   '/api/auth/reset-password',
   '/api/auth/contact',
+  // Posted from an email, with no session: the signed token is the authority
+  '/api/reminders/unsubscribe',
+  '/api/reminders/resubscribe',
 ]);
 
 /** @type {import('express').RequestHandler} */
