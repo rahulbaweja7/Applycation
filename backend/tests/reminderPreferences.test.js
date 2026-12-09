@@ -175,11 +175,11 @@ describe('unsubscribe from a real browser', () => {
       .expect(200);
   });
 
-  it('keeps the token out of error logs', async () => {
+  it.each(['token', '%74oken'])('keeps the %s query value out of error logs', async (name) => {
     const { logger } = require('../middleware/errorHandler');
     const spy = jest.spyOn(logger, 'warn').mockImplementation(() => {});
     await request(app)
-      .post('/api/reminders/unsubscribe?token=super-secret-token')
+      .post(`/api/reminders/unsubscribe?${name}=super-secret-token`)
       .set('Content-Type', 'application/json')
       .send('{not json');
     expect(spy).toHaveBeenCalled();
